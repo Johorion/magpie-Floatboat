@@ -1,0 +1,49 @@
+{
+  "name": "@johorion/magpie-floatboat",
+  "version": "0.1.12",
+  "description": "Floatboat 桌面端用的是一层 New API 网关，这个插件把它接到 magpie：浏览器登录，或从本机客户端导入、拿会话换一把 sk- key；转发用官方 FBK1 加密鉴权。13 个模型、积分进度条、新手积分自动领取都在。",
+  "type": "module",
+  "main": "./index.mjs",
+  "exports": "./index.mjs",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Johorion/magpie-Floatboat.git"
+  },
+  "files": [
+    "index.mjs",
+    "src",
+    "README.md",
+    "AGENTS.md",
+    "CHANGELOG.md",
+    "docs",
+    "LICENSE",
+    "registry-entry.json"
+  ],
+  "keywords": [
+    "magpie",
+    "magpie-plugin",
+    "opencode",
+    "opencode-auth",
+    "opencode-plugin",
+    "provider",
+    "floatboat",
+    "newapi",
+    "aoe"
+  ],
+  "license": "MIT",
+  "dependencies": {
+    "@7mind.io/sqlcipher-wasm": "^1.4.0"
+  },
+  "engines": {
+    "node": "^22.19.0 || >=24.0.0"
+  },
+  "magpie": {
+    "icon": "data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCA2NCA2NCIgd2lkdGg9IjY0IiBoZWlnaHQ9IjY0Ij4KPHJlY3Qgd2lkdGg9IjY0IiBoZWlnaHQ9IjY0IiByeD0iMTQiIGZpbGw9IiMxNDEyMTAiLz4KPHBhdGggZD0iTTMzIDEwIEwzMyA0MiBMMTUgNDIgWiIgZmlsbD0iI0Y1QTUyNCIvPgo8cGF0aCBkPSJNMzcgMTggTDM3IDQyIEw1MiA0MiBaIiBmaWxsPSIjQzk3QjEyIi8+CjxwYXRoIGQ9Ik0xMSA0NyBoNDIgbC02IDggSDE3IFoiIGZpbGw9IiNGNUE1MjQiLz4KPC9zdmc+",
+    "name": "Floatboat",
+    "maxConcurrency": 4
+  },
+  "scripts": {
+    "smoke": "node scripts/smoke.mjs",
+    "test": "node --test tests/*.test.mjs"
+  }
+}

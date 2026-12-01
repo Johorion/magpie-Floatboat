@@ -1,0 +1,577 @@
+import { spawn, execFileSync } from "node:child_process"
+import { existsSync, mkdtempSync, rmSync } from "node:fs"
+import { tmpdir } from "node:os"
+import { join, posix, win32 } from "node:path"
+import { createServer } from "node:net"
+
+const WIN_EXES = [
+  "chrome.exe",
+  "360ChromeX.exe",
+  "360chrome.exe",
+  "360se.exe",
+  "QQBrowser.exe",
+  "Brave.exe",
+  "vivaldi.exe",
+  "opera.exe",
+  "SogouExplorer.exe",
+  "2345Explorer.exe",
+  "liebao.exe",
+  "Maxthon.exe",
+  "UCBrowser.exe",
+  "Quark.exe",
+  "msedge.exe",
+  "browser.exe",
+  "whale.exe",
+  "Arc.exe",
+]
+
+const registryCache = new Map()
+
+export function registryKeyPaths(exe, root) {
+  return [
+    `${root}\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\App Paths\\${exe}`,
+    `${root}\\SOFTWARE\\WOW6432Node\\Microsoft\\Windows\\CurrentVersion\\App Paths\\${exe}`,
+  ]
+}
+
+function registryAppPath(exe) {
+  if (process.platform !== "win32") return ""
+  if (registryCache.has(exe)) return registryCache.get(exe)
+
+  let found = ""
+  for (const root of ["HKCU", "HKLM"]) {
+    for (const key of registryKeyPaths(exe, root)) {
+      try {
+        const out = execFileSync("reg", ["query", key, "/ve"], { encoding: "utf8", timeout: 800, stdio: ["ignore", "pipe", "ignore"] })
+        const line = out.split("\n").find((l) => /REG_SZ/i.test(l))
+        const path = line?.split("REG_SZ")[1]?.trim()
+        if (path && existsSync(path)) {
+          found = path
+          break
+        }
+      } catch {}
+    }
+    if (found) break
+  }
+  if (found) registryCache.set(exe, found)
+  return found
+}
+
+function browserCandidates({ platform = process.platform, env = process.env, lookup = registryAppPath, deadline = Infinity } = {}) {
+  const local = env.LOCALAPPDATA || ""
+  const roaming = env.APPDATA || ""
+  const pf = env.PROGRAMFILES || ""
+  const pf86 = env["PROGRAMFILES(X86)"] || env["ProgramFiles(x86)"] || ""
+  const list = []
+  const joinPath = platform === "win32" ? win32.join : posix.join
+  const add = (name, path) => {
+    if (typeof path !== "string" || !path) return
+    const absolute = platform === "win32" ? win32.isAbsolute(path) : posix.isAbsolute(path)
+    if (absolute) list.push({ name, path })
+  }
+
+  if (platform === "win32") {
+    for (const exe of WIN_EXES) {
+      if (Date.now() > deadline) break
+      const fromRegistry = lookup(exe)
+      if (fromRegistry) {
+        add(exe.replace(/\.exe$/i, ""), fromRegistry)
+        break
+      }
+    }
+    add("Chrome", joinPath(pf, "Google", "Chrome", "Application", "chrome.exe"))
+    add("Chrome", joinPath(pf86, "Google", "Chrome", "Application", "chrome.exe"))
+    add("Chrome", joinPath(local, "Google", "Chrome", "Application", "chrome.exe"))
+    add("Chrome Canary", joinPath(local, "Google", "Chrome SxS", "Application", "chrome.exe"))
+    add("Chromium", joinPath(local, "Chromium", "Application", "chrome.exe"))
+    add("Chromium", joinPath(pf, "Chromium", "Application", "chrome.exe"))
+    add("Chromium", joinPath(pf86, "Chromium", "Application", "chrome.exe"))
+    add("360极速浏览器X", joinPath(local, "360ChromeX", "Chrome", "Application", "360ChromeX.exe"))
+    add("360浏览器", joinPath(local, "360Chrome", "Chrome", "Application", "360chrome.exe"))
+    add("360安全浏览器", joinPath(roaming, "secoresdk", "360se6", "Application", "360se.exe"))
+    add("QQ浏览器", joinPath(local, "Tencent", "QQBrowser", "Application", "QQBrowser.exe"))
+    add("Brave", joinPath(pf, "BraveSoftware", "Brave-Browser", "Application", "brave.exe"))
+    add("Brave", joinPath(local, "BraveSoftware", "Brave-Browser", "Application", "brave.exe"))
+    add("Vivaldi", joinPath(local, "Vivaldi", "Application", "vivaldi.exe"))
+    add("Opera", joinPath(local, "Programs", "Opera", "opera.exe"))
+    add("Opera", joinPath(roaming, "Opera Software", "Opera Stable", "opera.exe"))
+    add("搜狗浏览器", joinPath(local, "SogouExplorer", "SogouExplorer.exe"))
+    add("2345浏览器", joinPath(local, "2345Explorer", "2345Explorer.exe"))
+    add("猎豹浏览器", joinPath(local, "liebao", "liebao.exe"))
+    add("Maxthon", joinPath(roaming, "Maxthon3", "Bin", "Maxthon.exe"))
+    add("UC浏览器", joinPath(local, "UCBrowser", "Application", "UCBrowser.exe"))
+    add("夸克浏览器", joinPath(local, "Quark", "Quark.exe"))
+    add("Yandex", joinPath(local, "Yandex", "YandexBrowser", "Application", "browser.exe"))
+    add("Whale", joinPath(local, "Naver", "Naver Whale", "Application", "whale.exe"))
+    add("Arc", joinPath(local, "Arc", "Arc.exe"))
+    add("Edge", joinPath(pf86, "Microsoft", "Edge", "Application", "msedge.exe"))
+    add("Edge", joinPath(pf, "Microsoft", "Edge", "Application", "msedge.exe"))
+    add("Edge", joinPath(local, "Microsoft", "Edge", "Application", "msedge.exe"))
+    return dedupe(list)
+  }
+
+  if (platform === "darwin") {
+    return [
+      ["Chrome", "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"],
+      ["Chrome Canary", "/Applications/Google Chrome Canary.app/Contents/MacOS/Google Chrome Canary"],
+      ["Chromium", "/Applications/Chromium.app/Contents/MacOS/Chromium"],
+      ["Brave", "/Applications/Brave Browser.app/Contents/MacOS/Brave Browser"],
+      ["Vivaldi", "/Applications/Vivaldi.app/Contents/MacOS/Vivaldi"],
+      ["Opera", "/Applications/Opera.app/Contents/MacOS/Opera"],
+      ["Edge", "/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge"],
+      ["Yandex", "/Applications/Yandex.app/Contents/MacOS/Yandex"],
+      ["Whale", "/Applications/Whale.app/Contents/MacOS/Whale"],
+      ["Arc", "/Applications/Arc.app/Contents/MacOS/Arc"],
+    ].map(([name, path]) => ({ name, path }))
+  }
+
+  return [
+    ["Chrome", "/usr/bin/google-chrome"],
+    ["Chrome", "/usr/bin/google-chrome-stable"],
+    ["Chrome", "/usr/bin/google-chrome-beta"],
+    ["Chrome", "/opt/google/chrome/chrome"],
+    ["Chromium", "/usr/bin/chromium"],
+    ["Chromium", "/usr/bin/chromium-browser"],
+    ["Chromium", "/snap/bin/chromium"],
+    ["Brave", "/usr/bin/brave-browser"],
+    ["Brave", "/usr/bin/brave"],
+    ["Vivaldi", "/usr/bin/vivaldi"],
+    ["Vivaldi", "/usr/bin/vivaldi-stable"],
+    ["Opera", "/usr/bin/opera"],
+    ["Edge", "/usr/bin/microsoft-edge"],
+    ["Edge", "/usr/bin/microsoft-edge-stable"],
+    ["Yandex", "/usr/bin/yandex-browser"],
+  ].map(([name, path]) => ({ name, path }))
+}
+
+function dedupe(list) {
+  const seen = new Set()
+  return list.filter((x) => {
+    const key = x.path.toLowerCase()
+    if (seen.has(key)) return false
+    seen.add(key)
+    return true
+  })
+}
+
+export function findBrowser({ platform = process.platform, env = process.env, exists = existsSync, lookup = registryAppPath } = {}) {
+  const known = browserCandidates({ platform, env, lookup: () => "" }).find((b) => exists(b.path))
+  if (known || platform !== "win32") return known ?? null
+
+  return browserCandidates({ platform, env, lookup, deadline: Date.now() + 3000 }).find((b) => exists(b.path)) ?? null
+}
+
+async function freePort() {
+  return new Promise((resolve, reject) => {
+    const srv = createServer()
+    srv.unref()
+    srv.on("error", reject)
+    srv.listen(0, "127.0.0.1", () => {
+      const port = srv.address().port
+      srv.close(() => resolve(port))
+    })
+  })
+}
+
+async function getJson(url, timeoutMs = 5000) {
+  const res = await fetch(url, { signal: AbortSignal.timeout(timeoutMs) })
+  if (!res.ok) throw new Error(`HTTP ${res.status}`)
+  return res.json()
+}
+
+function killTree(child) {
+  try {
+    child.kill()
+  } catch {}
+  if (process.platform === "win32" && child.pid) {
+    try {
+      execFileSync("taskkill", ["/PID", String(child.pid), "/T", "/F"], { stdio: "ignore", timeout: 5000 })
+    } catch {}
+  }
+}
+
+class CdpSession {
+  constructor(ws) {
+    this.ws = ws
+    this.nextId = 1
+    this.pending = new Map()
+    this.handlers = new Map()
+    ws.addEventListener("message", (ev) => {
+      let msg
+      try {
+        msg = JSON.parse(String(ev.data))
+      } catch {
+        return
+      }
+      if (msg.id) {
+        const p = this.pending.get(msg.id)
+        if (!p) return
+        this.pending.delete(msg.id)
+        clearTimeout(p.timer)
+        if (msg.error) p.reject(new Error(msg.error.message || "CDP error"))
+        else p.resolve(msg.result)
+        return
+      }
+      const list = this.handlers.get(msg.method)
+      if (!list) return
+      for (const fn of list) {
+        try {
+          fn(msg.params)
+        } catch {}
+      }
+    })
+  }
+
+  static async open(wsUrl, timeoutMs = 8000) {
+    const ws = new WebSocket(wsUrl)
+    await new Promise((resolve, reject) => {
+      let settled = false
+      const close = () => {
+        try {
+          ws.close()
+        } catch {}
+      }
+      const fail = (message) => {
+        if (settled) return
+        settled = true
+        clearTimeout(timer)
+        close()
+        reject(new Error(message))
+      }
+      const timer = setTimeout(() => fail("CDP WebSocket 连接超时"), timeoutMs)
+      ws.addEventListener(
+        "open",
+        () => {
+          if (settled) return close()
+          settled = true
+          clearTimeout(timer)
+          resolve()
+        },
+        { once: true },
+      )
+      ws.addEventListener("error", () => fail("CDP WebSocket 连不上"), { once: true })
+    })
+    return new CdpSession(ws)
+  }
+
+  send(method, params = {}, timeoutMs = 10_000) {
+    const id = this.nextId++
+    return new Promise((resolve, reject) => {
+      const timer = setTimeout(() => {
+        this.pending.delete(id)
+        reject(new Error(`CDP ${method} 超时`))
+      }, timeoutMs)
+      this.pending.set(id, { resolve, reject, timer })
+      try {
+        this.ws.send(JSON.stringify({ id, method, params }))
+      } catch (e) {
+        clearTimeout(timer)
+        this.pending.delete(id)
+        reject(e)
+      }
+    })
+  }
+
+  on(method, fn) {
+    const list = this.handlers.get(method) ?? []
+    list.push(fn)
+    this.handlers.set(method, list)
+  }
+
+  close() {
+    for (const [id, pending] of this.pending) {
+      clearTimeout(pending.timer)
+      pending.reject(new Error("CDP session closed"))
+      this.pending.delete(id)
+    }
+    try {
+      this.ws.close()
+    } catch {}
+  }
+}
+
+export const HOOK_SOURCE = String.raw`(() => {
+  if (window.__magpieFloatboatHook) return 'installed'
+  window.__magpieFloatboatHook = true
+  window.__magpieFloatboatCaptured = []
+  var DEEP = /^(aoe|dsagent):\/\//i
+  function push(u) {
+    try {
+      var s = String(u == null ? '' : u)
+      if (!s) return
+      if (DEEP.test(s) || (/[?&]code=/.test(s) && /[?&]state=/.test(s))) {
+        if (window.__magpieFloatboatCaptured.indexOf(s) < 0) window.__magpieFloatboatCaptured.push(s)
+      }
+    } catch (e) {}
+  }
+  try {
+    var d = Object.getOwnPropertyDescriptor(Location.prototype, 'href')
+    if (d && d.set) {
+      Object.defineProperty(Location.prototype, 'href', {
+        configurable: true,
+        enumerable: d.enumerable,
+        get: function () { return d.get.call(this) },
+        set: function (v) { push(v); if (DEEP.test(String(v))) return; return d.set.call(this, v) }
+      })
+    }
+  } catch (e) {}
+  try {
+    ['assign', 'replace'].forEach(function (m) {
+      var orig = Location.prototype[m]
+      if (typeof orig !== 'function') return
+      Location.prototype[m] = function (v) {
+        push(v)
+        if (DEEP.test(String(v))) return undefined
+        return orig.call(this, v)
+      }
+    })
+  } catch (e) {}
+  try {
+    var ow = window.open
+    window.open = function (u) {
+      push(u)
+      if (DEEP.test(String(u))) return null
+      return ow.apply(window, arguments)
+    }
+  } catch (e) {}
+  try {
+    var ac = HTMLAnchorElement.prototype.click
+    HTMLAnchorElement.prototype.click = function () {
+      try {
+        var href = this.href || ''
+        push(href)
+        if (DEEP.test(href)) return undefined
+      } catch (e) {}
+      return ac.call(this)
+    }
+  } catch (e) {}
+  return 'ok'
+})()`
+
+export function parseCallback(raw) {
+  const text = String(raw ?? "").trim()
+  if (!text) return null
+  let url
+  try {
+    url = new URL(text)
+  } catch {
+    if (!/^(aoe|dsagent):/i.test(text) && !/floatboat\.ai/i.test(text)) return null
+    const m = /[?&]code=([^&#]+)/.exec(text)
+    const s = /[?&]state=([^&#]+)/.exec(text)
+    if (!m) return null
+    return { code: decodeURIComponent(m[1]), state: s ? decodeURIComponent(s[1]) : "", url: text }
+  }
+  const trusted =
+    url.protocol === "aoe:" ||
+    url.protocol === "dsagent:" ||
+    url.hostname === "floatboat.ai" ||
+    url.hostname.endsWith(".floatboat.ai")
+  if (!trusted) return null
+  const code = url.searchParams.get("code")
+  const state = url.searchParams.get("state")
+  if (!code) return null
+  return { code, state: state ?? "", url: text }
+}
+
+export function ensureStateInUrl(rawUrl, state, origin = "") {
+  const text = String(rawUrl ?? "")
+  if (!state) return text
+  try {
+    const url = new URL(text)
+    if (origin && url.origin !== origin) return text
+    if (!/\/desktop-sign-in\/?$/.test(url.pathname)) return url.toString()
+    if (url.searchParams.get("state")) return url.toString()
+    url.searchParams.set("state", state)
+    return url.toString()
+  } catch {
+    return text
+  }
+}
+
+export async function chromiumDeepLinkLogin({ browser, url, timeoutMs = 5 * 60_000, signal, spawnImpl = spawn }) {
+  if (!browser?.path) throw new Error("没有可用的 Chromium 浏览器")
+  signal?.throwIfAborted?.()
+
+  const loginOrigin = new URL(url).origin
+  const state = new URL(url).searchParams.get("state") || ""
+  const healUrl = ensureStateInUrl(url, state, loginOrigin)
+
+  const port = await freePort()
+  const profile = mkdtempSync(join(tmpdir(), "magpie-floatboat-"))
+  let child
+  try {
+    child = spawnImpl(
+      browser.path,
+      [
+        `--remote-debugging-port=${port}`,
+        `--user-data-dir=${profile}`,
+        "--no-first-run",
+        "--no-default-browser-check",
+        "--disable-extensions",
+        "--disable-background-networking",
+        "--disable-features=Translate,MediaRouter",
+        "--disable-blink-features=AutomationControlled",
+        url,
+      ],
+      { stdio: "ignore", windowsHide: false },
+    )
+  } catch (error) {
+    rmSync(profile, { recursive: true, force: true })
+    throw error
+  }
+
+  let spawnError = null
+  let exited = false
+  child.once("error", (error) => {
+    spawnError = error
+  })
+  child.once("exit", () => {
+    exited = true
+  })
+
+  const sessions = new Map()
+  const captured = []
+  const seenUrl = new Set()
+  const onAbort = () => {
+    for (const s of sessions.values()) s.close()
+    killTree(child)
+  }
+  if (signal?.aborted) {
+    killTree(child)
+    rmSync(profile, { recursive: true, force: true })
+    throw signal.reason ?? new Error("登录已取消")
+  }
+  signal?.addEventListener?.("abort", onAbort, { once: true })
+
+  const push = (u) => {
+    if (!u || typeof u !== "string") return
+    if (seenUrl.has(u)) return
+    seenUrl.add(u)
+    captured.push(u)
+  }
+
+  const attachAll = async () => {
+    const pages = await getJson(`http://127.0.0.1:${port}/json/list`, 1500).catch(() => [])
+    for (const t of pages) {
+      if (t.type !== "page" || !t.webSocketDebuggerUrl) continue
+      if (sessions.has(t.id)) continue
+      const s = await CdpSession.open(t.webSocketDebuggerUrl).catch(() => null)
+      if (!s) continue
+      sessions.set(t.id, s)
+      s.send("Page.enable").catch(() => {})
+      s.send("Network.enable").catch(() => {})
+      s.send("Page.addScriptToEvaluateOnNewDocument", { source: HOOK_SOURCE }).catch(() => {})
+      s.send("Runtime.evaluate", { expression: HOOK_SOURCE, returnByValue: true }).catch(() => {})
+      s.on("Network.requestWillBeSent", (p) => push(p?.request?.url))
+      s.on("Page.frameRequestedNavigation", (p) => push(p?.url))
+      s.on("Page.frameNavigated", (p) => push(p?.frame?.url))
+    }
+  }
+
+  const readCaptured = async (s) => {
+    const r = await s
+      .send("Runtime.evaluate", {
+        expression: `(() => {
+          const h = String(location.href || '')
+          const t = /desktop-sign-in/.test(h) ? String((document.body && document.body.innerText) || '').slice(0, 4000) : ''
+          return JSON.stringify({ c: (window.__magpieFloatboatCaptured || []).slice(-10), h, t })
+        })()`,
+        returnByValue: true,
+      })
+      .catch(() => null)
+    const raw = r?.result?.value
+    if (typeof raw !== "string") return null
+    try {
+      const { c, h, t } = JSON.parse(raw)
+      if (Array.isArray(c)) for (const u of c) push(u)
+      if (h) push(String(h))
+      return { href: String(h || ""), text: String(t || "") }
+    } catch {
+      return null
+    }
+  }
+
+  const healedAt = new Map()
+  let healExhausted = false
+  const healIfStateLost = async (sid, session, page) => {
+    if (!page || !state) return
+    let samePage = false
+    try {
+      const pageUrl = new URL(page.href)
+      samePage = pageUrl.origin === loginOrigin && /\/desktop-sign-in\/?$/.test(pageUrl.pathname)
+    } catch {}
+    if (!samePage) return
+    const missing = !/[?&]state=/.test(page.href)
+    const shown = /Missing state/i.test(page.text)
+    if (!missing && !shown) return
+    const prev = healedAt.get(sid) ?? { at: 0, count: 0 }
+    if (prev.count >= 3) {
+      healExhausted = true
+      return
+    }
+    if (Date.now() - prev.at < 2000) return
+    healedAt.set(sid, { at: Date.now(), count: prev.count + 1 })
+    await session.send("Page.navigate", { url: healUrl }).catch(() => {})
+  }
+
+  const deadline = Date.now() + timeoutMs
+  const startedAt = Date.now()
+  try {
+    while (Date.now() < deadline) {
+      if (signal?.aborted) throw new Error("登录已取消")
+      if (spawnError) throw new Error(`浏览器启动失败：${spawnError.message}`)
+      if (exited) {
+        throw new Error("登录窗口已在运行，请关闭后重试。也可以改用「从本机导入」。")
+      }
+      await attachAll()
+
+      if (!sessions.size && Date.now() - startedAt > 12_000) {
+        const version = await getJson(`http://127.0.0.1:${port}/json/version`, 1500).catch(() => null)
+        if (!version) {
+          throw new Error("浏览器没有开启调试端口（可能被安全策略禁用）。请改用「从本机导入」。")
+        }
+      }
+
+      await Promise.all(
+        [...sessions].map(async ([sid, s]) => {
+          const page = await readCaptured(s)
+          await healIfStateLost(sid, s, page)
+        }),
+      )
+      if (healExhausted) {
+        throw new Error("登录页反复丢失 state，请改用「从本机导入」或重试一次浏览器登录。")
+      }
+
+      for (const u of captured) {
+        const parsed = parseCallback(u)
+        if (parsed?.code) {
+          if (state && parsed.state && parsed.state !== state) continue
+          return { ...parsed, browser: browser.name }
+        }
+      }
+
+      await new Promise((resolve, reject) => {
+        const timer = setTimeout(done, 1000)
+        const onWaitAbort = () => done(signal?.reason ?? new Error("登录已取消"))
+        function done(error) {
+          clearTimeout(timer)
+          signal?.removeEventListener?.("abort", onWaitAbort)
+          if (error) reject(error)
+          else resolve()
+        }
+        signal?.addEventListener?.("abort", onWaitAbort, { once: true })
+      })
+    }
+    throw new Error(
+      `登录超时：${Math.round(timeoutMs / 60_000)} 分钟内没等到回调。` +
+        "可以改用「从本机导入」，或重试一次浏览器登录。",
+    )
+  } finally {
+    signal?.removeEventListener?.("abort", onAbort)
+    for (const s of sessions.values()) s.close()
+    killTree(child)
+    try {
+      rmSync(profile, { recursive: true, force: true })
+    } catch {}
+  }
+}

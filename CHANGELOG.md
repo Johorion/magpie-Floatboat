@@ -1,5 +1,40 @@
 # CHANGELOG
 
+## 0.1.21 — 2026-12-16 媒体与工具能力复核实测（无代码变更）
+
+- 复核模型条目：文本 21 条 `tool_call/capabilities.toolcall=true`、图片 4 条与语音 9 条输出类型正确且省略 `limit`；`rate` 来自桌面端倍率表；上游没有美元成本字段，不写 `cost`（不按倍率推算）。
+- 真实账号复测（floatboat / floatboat#s6jt4c，两个账号 usage 窗口均为空（历史封禁账号行为））：`/v1/chat/completions`、`/v1/images/generations`（`gpt-image-2`）、`/v1/audio/speech`（`eleven_v4`）均返回 403 `{"error":{"message":"Access denied.","code":"access_denied"}}`；图片/语音成功路径与工具调用仍被上游封禁阻塞，无法取得成功证据。
+- 验证：`node --test "tests/**/*.test.mjs"` 141 项通过；`node scripts/check.mjs` 22 项通过；skill `check.mjs` 17 项通过；真实账号结果见 `docs/reverse/floatboat/reconcile.md`。
+
+## 0.1.20 — 2026-12-16
+
+- **错误透传**：`apiFetch` 删除 5xx 本地重试；非 2xx 原样返回上游状态码、正文与头（429 保留 `Retry-After`）；HTTP 200 业务错误按语义映射 401/402/403/404/429/502 并保留上游原文。裸 401 不再写 `x-magpie-sign-in: expired`；402 写 `kept`；key 刷新 400/403/5xx 保持原状态与正文。
+- **模型**：删除 disabled 模型本地 403，未知/disabled 模型交上游判定；补齐图片 4 条与语音 9 条（来自 0.8.0 `DEFAULT_WORKBENCH_MEDIA_MODELS`），共 34 条；新增 `/v1/images/generations` 与 `/v1/audio/speech` 转发，`/v1/images/edits` 明确 400；媒体模型省略 `limit`；能力字段补齐五模态布尔与 `tool_call`。
+- **套餐与 API**：`plan` 只取 `billing.membershipLevel`，缺字段或未知等级不写；`apiFetch` 200 业务错误映射修正。
+- **验证**：`node --test tests/*.test.mjs` 141 项通过；`node scripts/check.mjs` 通过；`node scripts/smoke.mjs` 通过。真实账号被上游封禁，图片/语音成功路径未实测。
+
+## 0.1.19 — 2026-12-14
+
+- **不可用账号不再显示积分**：`/api/desktop/user/me` 返回 `newapiBanned: true` 时，`buildUsage` 的 `windows` 为空，不再展示余额；套餐与账号名保留。
+- 不新增本地说明文案；聊天错误仍由上游 403 原文透传。
+- 验证：`node --test` 135 项通过；`node scripts/check.mjs` 通过。
+
+## 0.1.18 — 2026-12-14
+
+- **上游错误原样回传**：删除 403 `access_denied` 的 `account_banned` 文案与 `newapiBanned` 说明，删除 402 的本地余额不足文案。聊天响应现在保留上游状态码与正文；401 只补 `X-Magpie-Sign-In: expired`，402 只补 `kept`。
+- **额度卡片不再写封禁说明**：`buildUsage` 只输出套餐、账号与余额窗口，`newapiBanned` 不再生成 `error`。
+- **验证**：403 正文逐字节一致、403 不额外请求 `/api/desktop/user/me`、403 只打一次上游；`node --test` 全绿。
+
+## 0.1.17 — 2026-12-13
+
+- **对齐桌面端 0.8.0**：`clientVersion` 与 UA 从 0.7.2 升到 0.8.0。下载证据：`latest.yml version 0.8.0`，安装包 `Floatboat-Setup-0.8.0-x64.exe`，SHA256 `2dd7cde6…bc912`；解包 `resources/app.asar` 的 `.vite/build/mainRuntime-Dr2FJZSO.js`。FBK1 密钥、路径、算法与 payload 未变；网关 base 未变；chat 目录（20 id + `auto`）逐项未变。
+- **403 不再当鉴权失败**：实测无效 key 返回 401 `auth_failed`，封禁账号返回 403 `access_denied`。`forwardChat` 只对 401 重取 key，403 不再重取 key、不再打三次上游。
+- **封禁诊断**：403 `access_denied` 映射成 403 `account_banned`，附 `newapiBanned` 说明与上游原文；其它 403 正文原样回传。`auth.usage` 对 `newapiBanned` 账号给 `error`，保留 `plan`、`user` 与余额窗口。
+- **账号字段**：`fetchUser` 读取 `newapiBanned` 与 `accountState`；封禁账号不再触发新手积分领取，避免额外请求。
+- **文档**：`docs/reverse/floatboat/protocol.md` 改为 0.8.0（含下载/哈希/解包路径、新接口、新增请求头、媒体模型）；`capabilities.md`、`quota.md`、`reconcile.md`、`docs/parity.md`、README、AGENTS.md 同步。
+- **未接入**：0.8.0 的 `x-floatboat-caller` / `x-floatboat-llm-request` / `traceparent` 头（值未全部解出），以及图片 / 语音 / 决策媒体模型（两个账号封禁，无法实测）。
+- **验证**：`node --test tests/*.test.mjs` 136 项通过；`node scripts/check.mjs` 22 项通过；`node scripts/smoke.mjs` 输出 `{"ok":true,"models":21,…}`；真实账号经插件链路：`/v1/models` 本地目录 200（21 个），聊天流式/非流式均 403 `account_banned`（上游 403 `access_denied`），`usage` 返回封禁说明 + 余额 448 / 500。
+
 ## 0.1.16 — 2026-12-12
 
 - 无余额时改标准文案「未提供额度数据」，不再用 `aside: true` + 「上游没有返回余额」冒充附加窗口。

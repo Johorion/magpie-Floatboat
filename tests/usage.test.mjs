@@ -35,12 +35,13 @@ test("上游没说余额时给标准文案，不用 aside 冒充附加窗口", (
   assert.deepEqual(usage.windows, [{ name: "积分", unit: "积分", display: "未提供额度数据" }])
 })
 
-test("套餐名来自清单的 plans，按 membershipLevel 取", () => {
+test("套餐名只来自 billing.membershipLevel，无字段或未知等级不写固定 plan", () => {
   assert.equal(buildUsage({ credits: 1, membershipLevel: "free" }).plan, "Free")
   assert.equal(buildUsage({ credits: 1, membershipLevel: "pro" }).plan, "Pro")
   assert.equal(buildUsage({ credits: 1, membershipLevel: "max" }).plan, "Max")
-  assert.equal(buildUsage({ credits: 1, membershipLevel: "unknown" }).plan, "Free")
-  assert.equal(buildUsage({ credits: 1, hasActiveSubscription: true }).plan, "Max")
+  assert.equal(buildUsage({ credits: 1, membershipLevel: "unknown" }).plan, undefined)
+  assert.equal(buildUsage({ credits: 1, hasActiveSubscription: true }).plan, undefined)
+  assert.equal(buildUsage({ credits: 1 }).plan, undefined)
 })
 
 test("到期时间来自 billing.expiresAt", () => {
@@ -55,4 +56,12 @@ test("错误卡片不夹带 token，signIn 只认契约三个值", () => {
   assert.equal(usage.signIn, "expired")
   assert.deepEqual(usage.windows, [])
   assert.equal(usageError("x", { signIn: "whatever" }).signIn, undefined)
+})
+
+test("账号被网关拒绝时不显示积分窗口", () => {
+  const usage = buildUsage({ credits: 448, banned: true, membershipLevel: "free" }, { accountId: "b@example.com" })
+  assert.equal(usage.plan, "Free")
+  assert.equal(usage.user, "b@example.com")
+  assert.equal(usage.error, undefined)
+  assert.deepEqual(usage.windows, [])
 })

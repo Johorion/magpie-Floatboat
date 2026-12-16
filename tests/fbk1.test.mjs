@@ -11,6 +11,7 @@ import {
 } from "node:crypto"
 import { FloatboatPlugin } from "../index.mjs"
 import { KEY_ENCRYPTION_SECRET } from "../src/config.mjs"
+import { CLIENT_VERSION } from "../src/manifest.mjs"
 import {
   buildFbk1Token,
   decryptPublicKeyResponse,
@@ -63,7 +64,7 @@ test("FBK1 token 是 5 段 JWE，内容可被私钥解开", () => {
     rawApiKey: "sk-secret",
     sessionId: "session-1",
     email: "user@example.com",
-    appVersion: "0.7.2",
+    appVersion: CLIENT_VERSION,
     publicKey: { kid: "test-kid", alg: "RSA-OAEP-256", enc: "A256GCM", publicKeyPem },
     now: 1_800_000_000_000,
   })
@@ -90,7 +91,7 @@ test("FBK1 token 是 5 段 JWE，内容可被私钥解开", () => {
   assert.equal(payload.rawApiKey, "sk-secret")
   assert.equal(payload.sessionId, "session-1")
   assert.equal(payload.email, "user@example.com")
-  assert.equal(payload.appVersion, "0.7.2")
+  assert.equal(payload.appVersion, CLIENT_VERSION)
   assert.equal(payload.exp - payload.iat, 60)
 })
 
@@ -101,7 +102,7 @@ test("公钥接口：签名正确、信封能解开、第二次命中缓存", as
       assert.equal(url, `https://newapi.aoe.chat${PUBLIC_KEY_PATH}`)
       const body = JSON.parse(init.body)
       assert.match(body.email, /@/)
-      assert.equal(body.appVersion, "0.7.2")
+      assert.equal(body.appVersion, CLIENT_VERSION)
       assert.equal(body.platform, process.platform)
       const canonical = canonicalOf(body)
       assert.equal(body.signature, signatureOf(canonical))
@@ -125,7 +126,7 @@ test("公钥接口：签名正确、信封能解开、第二次命中缓存", as
 })
 
 test("信封被篡改时拒绝", () => {
-  const canonical = "1800000000:user@example.com:win32:0.7.2"
+  const canonical = `1800000000:user@example.com:win32:${CLIENT_VERSION}`
   const envelope = envelopeFor(canonical)
   envelope.ciphertext = Buffer.from("tampered").toString("base64url")
   assert.throws(() => decryptPublicKeyResponse(envelope, canonical), /密文|无效|不支持/)

@@ -22,14 +22,39 @@ test("业务错误里的登录问题映射 401", async () => {
   )
 })
 
-test("其它业务错误映射 502，不误报登录过期", async () => {
+test("其它业务错误按语义映射状态码并保留上游 message", async () => {
+  const cases = [
+    ["insufficient credits", 402],
+    ["too many requests", 429],
+    ["access denied", 403],
+    ["not found", 404],
+  ]
+  for (const [message, status] of cases) {
+    await withStubFetch(
+      () => json({ code: -1, message }),
+      async () => {
+        await assert.rejects(
+          () => apiFetch("https://example.invalid/api"),
+          (e) => e.status === status && e.message === message,
+        )
+      },
+    )
+  }
+})
+
+test("HTTP 5xx 原样抛出且不本地重试", async () => {
+  let hits = 0
   await withStubFetch(
-    () => json({ code: -1, message: "insufficient credits" }),
+    () => {
+      hits++
+      return json({ error: { message: "upstream down" } }, 503)
+    },
     async () => {
       await assert.rejects(
         () => apiFetch("https://example.invalid/api"),
-        (e) => e.status === 502 && /insufficient credits/.test(e.message),
+        (e) => e.status === 503 && e.message === "upstream down" && e.rawText.includes("upstream down"),
       )
+      assert.equal(hits, 1)
     },
   )
 })

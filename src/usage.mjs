@@ -13,15 +13,14 @@ const UNIT_SUFFIX_PATTERN = /^[kKmM]/
 
 function plansOf() {
   const plans = PROVIDER_META.subscription?.plans
-  return Array.isArray(plans) && plans.length > 0 ? plans : ["Free"]
+  return Array.isArray(plans) ? plans : []
 }
 
 function planNameOf(user, plans = plansOf()) {
   const level = String(user?.membershipLevel ?? "").trim().toLowerCase()
+  if (!level) return ""
   const index = PLAN_LEVEL_INDEX[level]
-  if (index !== undefined && plans[index]) return plans[index]
-  if (user?.hasActiveSubscription === true) return plans[plans.length - 1] ?? plans[0]
-  return plans[0]
+  return index !== undefined ? plans[index] ?? "" : ""
 }
 
 export function creditAmountOf(value) {
@@ -42,17 +41,20 @@ function creditText(value) {
 
 export function buildUsage(user, { accountId } = {}) {
   const credits = creditAmountOf(user?.credits)
+  const plan = planNameOf(user)
 
   const windows =
-    credits === null
-      ? [{ name: CREDIT_WINDOW_NAME, unit: CREDIT_UNIT, display: CREDIT_DISPLAY.missing }]
-      : [{ name: CREDIT_WINDOW_NAME, balance: credits, unit: CREDIT_UNIT, balanceText: creditText(credits) }]
+    user?.banned === true
+      ? []
+      : credits === null
+        ? [{ name: CREDIT_WINDOW_NAME, unit: CREDIT_UNIT, display: CREDIT_DISPLAY.missing }]
+        : [{ name: CREDIT_WINDOW_NAME, balance: credits, unit: CREDIT_UNIT, balanceText: creditText(credits) }]
 
   const until = typeof user?.expiresAt === "string" && user.expiresAt ? new Date(user.expiresAt) : null
   const untilIso = until && Number.isFinite(until.getTime()) ? until.toISOString() : ""
 
   return {
-    plan: planNameOf(user),
+    ...(plan ? { plan } : {}),
     user: accountId || user?.email || user?.name || undefined,
     windows,
     ...(untilIso ? { until: untilIso } : {}),

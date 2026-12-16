@@ -1,13 +1,22 @@
 import { CONTROL_TIMEOUT_MS } from "./config.mjs"
 import { USER_AGENT, WEB_BASE } from "./manifest.mjs"
 
+const LOGIN_EXPIRED_PATTERN =
+  /(?:登录|登陆)(?:已)?(?:失效|过期|超时)|未登录|请重新登录|\bexpired\b|invalid\s+(?:access\s+)?token|token\s+(?:expired|invalid)|unauthori[sz]ed|not\s+(?:signed\s+in|authenticated)|no\s+auth|session\s+expired/i
+const QUOTA_PATTERN = /insufficient|quota|credit|balance|欠费|积分|余额|额度|用量耗尽|增购/i
+const RATE_LIMIT_PATTERN = /rate[\s_-]?limit|too many requests|429|限流|频率|过于频繁/i
+const FORBIDDEN_PATTERN = /forbidden|permission|access denied|无权限|权限不足|禁止/i
+const NOT_FOUND_PATTERN = /not found|does not exist|不存在|未找到/i
+
 export class ApiError extends Error {
-  constructor(status, code, message, body) {
+  constructor(status, code, message, body, meta = {}) {
     super(message)
     this.name = "ApiError"
     this.status = status
     this.code = code
     this.body = body
+    this.headers = meta.headers ?? null
+    this.rawText = meta.rawText ?? null
   }
 }
 
@@ -60,6 +69,27 @@ export function redact(text) {
     .replace(/aoe:\/\/[^\s"'<>]+/gi, "aoe://[redacted]")
 }
 
+export function loginExpiredEvidence(error) {
+  const body = error?.body
+  const text = [
+    error?.message,
+    typeof body === "string" ? body : body && typeof body === "object" ? JSON.stringify(body) : "",
+    error?.rawText ?? "",
+  ].join(" ")
+  return LOGIN_EXPIRED_PATTERN.test(text)
+}
+
+function businessStatusOf(code, message) {
+  if (LOGIN_EXPIRED_PATTERN.test(message)) return 401
+  if (RATE_LIMIT_PATTERN.test(message)) return 429
+  if (QUOTA_PATTERN.test(message)) return 402
+  if (FORBIDDEN_PATTERN.test(message)) return 403
+  if (NOT_FOUND_PATTERN.test(message)) return 404
+  const numeric = Number(code)
+  if (numeric === 401 || numeric === 402 || numeric === 403 || numeric === 404 || numeric === 429) return numeric
+  return 502
+}
+
 export function timeoutSignal(timeoutMs, signal) {
   const signals = [AbortSignal.timeout(timeoutMs)]
   if (signal) signals.push(signal)
@@ -106,26 +136,21 @@ export async function apiFetch(url, o = {}) {
           body = text
         }
       }
+      const meta = { headers: res.headers, rawText: text }
 
       if (!res.ok) {
-        if (res.status >= 500 && attempt < retries) {
-          await sleep(300 * (attempt + 1))
-          continue
-        }
         throw new ApiError(
           res.status,
           typeof body === "object" && body ? body.code ?? body.error?.code ?? "upstream_error" : "upstream_error",
           messageOfBody(body, `上游 ${res.status}`),
           body,
+          meta,
         )
       }
 
       if (body && typeof body === "object" && typeof body.code === "number" && body.code !== 0 && body.code !== 200) {
         const message = messageOfBody(body, "上游返回业务错误")
-        const authish = /no auth|unauthorized|not signed|invalid (?:access )?token|token (?:expired|invalid)|登录|未登录|过期/i.test(
-          message,
-        )
-        throw new ApiError(authish ? 401 : 502, String(body.code), message, body)
+        throw new ApiError(businessStatusOf(body.code, message), String(body.code), message, body, meta)
       }
 
       return body

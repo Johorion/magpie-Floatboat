@@ -1,23 +1,50 @@
 {
-  "clientVersion": "0.7.2",
-  "evidence": "2026-12-09",
+  "clientVersion": "0.8.0",
+  "evidence": "2026-12-13",
+  "desktop": {
+    "latestYml": "https://release.aoe.chat/latest.yml",
+    "downloadPage": "https://floatboat.ai/download",
+    "installer": "https://release.aoe.chat/Floatboat-Setup-0.8.0-x64.exe",
+    "installerBytes": 390521920,
+    "installerSha256": "2dd7cde649ce3b0dbb961db7a58e2187c493b916a38262267681cd24c04bc912",
+    "installerSha512": "WKW952obwAggkad8p5CnOSKSGbQ8EMHUFCwsemrbinAp03a9QS3FXwBWgIgWNkFH6495Bxec9MAOicy6AKEaBQ==",
+    "buildIdentity": "resources/evidence/build-identity.json: appVersion 0.8.0, electronVersion 39.4.0, buildSha d0e604e0d148c8ab0457a9345a65550f5ed859a5",
+    "mainBundle": "resources/app.asar -> .vite/build/mainRuntime-Dr2FJZSO.js"
+  },
   "auth": {
     "signInPage": "https://floatboat.ai/desktop-sign-in?state=<uuid>",
     "signInStatus": 200,
     "deepLink": "aoe://<host>?code=<code>&state=<state>",
-    "exchange": "POST https://floatboat.ai/api/desktop/auth/exchange",
-    "refresh": "POST https://floatboat.ai/api/desktop/auth/refresh"
+    "exchange": "POST https://floatboat.ai/api/desktop/auth/exchange (fields code,state,deviceId,codeVerifier?)",
+    "refresh": "POST https://floatboat.ai/api/desktop/auth/refresh {refresh_token}",
+    "refreshProbe": "401 invalid refresh_token with placeholder token (route alive)",
+    "v1Refresh": "POST https://floatboat.ai/api/v1/auth/refresh (0.8.0 AuthHttpClient; direct call returns Next 404)",
+    "devicePair": "POST /api/desktop/auth/device-pair/status|approve|reject (all 501 from plugin; unverified)",
+    "accountHandoff": "POST /api/desktop/auth/account-handoff/claim"
   },
   "account": {
     "user": "GET https://floatboat.ai/api/desktop/user/me",
+    "userV1": "GET https://floatboat.ai/api/v1/users/me",
     "signupClaim": "GET|POST https://floatboat.ai/api/v1/users/me/newapi/signup-credits/claim",
     "newapiKey": "POST https://floatboat.ai/api/desktop/newapi/key"
   },
   "gateway": {
     "base": "https://newapi.aoe.chat/v1",
     "chat": "POST /v1/chat/completions",
+    "messages": "POST /v1/messages",
+    "embeddings": "POST /v1/embeddings",
+    "images": "POST /v1/images/generations",
+    "audioSpeech": "POST /v1/audio/speech",
     "models": "GET /v1/models -> 404 feature_not_supported",
-    "publicKey": "POST https://newapi.aoe.chat/api/desktop/key-encryption/public-key"
+    "publicKey": "POST https://newapi.aoe.chat/api/desktop/key-encryption/public-key",
+    "authReasoning": "invalid sk- key -> 401 auth_failed; banned account -> 403 access_denied"
+  },
+  "headers": {
+    "caller": "x-floatboat-caller (value from request caller; not decoded)",
+    "llmRequest": "x-floatboat-llm-request (purpose; chat / compaction seen in code)",
+    "purpose": "X-Floatboat-Request-Purpose: compaction",
+    "trace": "traceparent / x-request-id",
+    "appVersion": "x-floatboat-app-version: 0.8.0"
   },
   "rejected": {
     "newapiModels": "GET https://newapi.aoe.chat/api/models -> 200 无权进行此操作，access token 无效",

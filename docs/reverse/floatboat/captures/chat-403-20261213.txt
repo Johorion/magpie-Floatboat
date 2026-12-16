@@ -1,0 +1,17 @@
+2026-12-13 经插件 loader.fetch 复测（工作树 0.1.17）
+账号 A 3380553142@qq.com / 账号 B amrutahhiremata+04h9lcp3er@gmail.com
+请求：POST https://newapi.aoe.chat/v1/chat/completions
+body: {"model":"auto","stream":false,"max_tokens":32,"messages":[{"role":"user","content":"只回复两个字：正常"}]}
+FBK1 鉴权（usesFbk1=true，kid=fbk1-prod-20260701）
+
+账号 A 非流式 -> HTTP 403
+{"error":{"message":"Access denied.","type":"permission_error","param":"","code":"access_denied"}}
+账号 A 流式 -> HTTP 403（同上正文）
+账号 B 非流式 -> HTTP 403（同上正文）
+账号 B 流式 -> HTTP 403（同上正文）
+
+GET https://floatboat.ai/api/desktop/user/me（同一 access token）
+data.newapiBanned = true（两个账号）
+
+插件映射后：
+HTTP 403 {"error":{"message":"该账号已被 Floatboat 模型网关封禁（newapiBanned=true）… 上游原文：{...access_denied...}","type":"permission_error","code":"account_banned"}}

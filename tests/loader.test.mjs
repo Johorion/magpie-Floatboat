@@ -30,17 +30,18 @@ test("聊天请求被改写成上游 id，并带上 sk- key", async () => {
   )
 })
 
-test("网关 401 时会重取 key 并重试一次，仍失败则回 401 + sign-in 头", async () => {
+test("网关 401 时会重取 key 并重试一次，仍失败则裸 401 不带 sign-in 头", async () => {
   const plugin = await FloatboatPlugin({}, {})
   const auth = { access: "tok", uid: "u-retry", accountId: "t", metadata: { newapiKey: "sk-stale" } }
   const loader = await plugin.auth.loader(async () => auth, {})
 
+  const payload = JSON.stringify({ error: { message: "Authentication failed." } })
   let gatewayHits = 0
   await withStubFetch(
     (url) => {
       if (url.includes("newapi.aoe.chat")) {
         gatewayHits++
-        return new Response(JSON.stringify({ error: { message: "Authentication failed." } }), { status: 401 })
+        return new Response(payload, { status: 401 })
       }
       if (url.includes("/api/desktop/newapi/key")) {
         return new Response(JSON.stringify({ api_key: "sk-fresh" }), { status: 200 })
@@ -54,7 +55,8 @@ test("网关 401 时会重取 key 并重试一次，仍失败则回 401 + sign-i
         body: JSON.stringify({ model: "lite", messages: [] }),
       })
       assert.equal(res.status, 401)
-      assert.equal(res.headers.get("x-magpie-sign-in"), "expired")
+      assert.equal(res.headers.get("x-magpie-sign-in"), null)
+      assert.equal(await res.text(), payload)
       assert.equal(gatewayHits, 2)
       const authz = calls.filter((c) => c.url.includes("newapi.aoe.chat")).map((c) => c.init.headers.get("authorization"))
       assert.deepEqual(authz, ["Bearer sk-stale", "Bearer sk-fresh"])
@@ -194,20 +196,21 @@ test("重取 key 遇到 503 不误报登录过期", async () => {
       })
       assert.equal(res.status, 503)
       assert.equal(res.headers.get("x-magpie-sign-in"), null)
-      assert.equal((await res.json()).error.code, "upstream_error")
+      assert.deepEqual(await res.json(), { error: { message: "temporarily unavailable" } })
     },
   )
 })
 
-test("402 转成可执行的余额不足错误，不自己重试", async () => {
+test("402 原样回传上游正文，补 kept，不自己重试", async () => {
   const plugin = await FloatboatPlugin({}, {})
   const auth = { access: "tok", uid: "u-402", metadata: { newapiKey: "sk-x" } }
   const loader = await plugin.auth.loader(async () => auth, {})
+  const payload = JSON.stringify({ error: { message: "credits_exhausted" } })
   let hits = 0
   await withStubFetch(
     () => {
       hits++
-      return json({ error: { message: "credits_exhausted" } }, 402)
+      return new Response(payload, { status: 402 })
     },
     async () => {
       const res = await loader.fetch("https://newapi.aoe.chat/v1/chat/completions", {
@@ -215,11 +218,8 @@ test("402 转成可执行的余额不足错误，不自己重试", async () => {
         body: JSON.stringify({ model: "deepseek-v4.1-flash", messages: [{ role: "user", content: "hi" }] }),
       })
       assert.equal(res.status, 402)
-      const body = await res.json()
-      assert.equal(body.error.code, "insufficient_quota")
-      assert.match(body.error.message, /402|余额不足/)
-      assert.match(body.error.message, /compact/)
-      assert.match(body.error.message, /上游原文/)
+      assert.equal(res.headers.get("x-magpie-sign-in"), "kept")
+      assert.equal(await res.text(), payload)
       assert.equal(hits, 1)
     },
   )
@@ -276,4 +276,169 @@ test("usage：getAuth 抛错时返回错误卡片，而不是抛异常", async (
   assert.equal(usage.signIn, "expired")
   assert.match(usage.error, /登录状态不可用/)
   assert.deepEqual(usage.windows, [])
+})
+
+test("网关 403 access_denied 原样回传状态码与正文", async () => {
+  const plugin = await FloatboatPlugin({}, {})
+  const auth = { access: "tok-banned-a", uid: "u-banned-a", accountId: "tester-a", metadata: { newapiKey: "sk-banned-a" } }
+  const loader = await plugin.auth.loader(async () => auth, {})
+  const payload = JSON.stringify({ error: { message: "Access denied.", type: "permission_error", param: "", code: "access_denied" } })
+  await withStubFetch(
+    () => new Response(payload, { status: 403 }),
+    async (calls) => {
+      const res = await loader.fetch("https://newapi.aoe.chat/v1/chat/completions", {
+        method: "POST",
+        body: JSON.stringify({ model: "auto", messages: [{ role: "user", content: "hi" }] }),
+      })
+      assert.equal(res.status, 403)
+      assert.equal(await res.text(), payload)
+      assert.equal(calls.filter((c) => c.url.includes("chat/completions")).length, 1, "403 不是鉴权失败，不应重取 key 重试")
+      assert.equal(calls.filter((c) => c.url.includes("/api/desktop/user/me")).length, 0, "403 不应额外查账号资料")
+    },
+  )
+})
+
+test("网关 403 非 access_denied 时原样回传状态码与正文", async () => {
+  const plugin = await FloatboatPlugin({}, {})
+  const auth = { access: "tok-other-403", uid: "u-other-403", accountId: "tester-b", metadata: { newapiKey: "sk-other-403" } }
+  const loader = await plugin.auth.loader(async () => auth, {})
+  const payload = JSON.stringify({ error: { message: "quota policy rejected", code: "policy_denied" } })
+  await withStubFetch(
+    () => new Response(payload, { status: 403 }),
+    async () => {
+      const res = await loader.fetch("https://newapi.aoe.chat/v1/chat/completions", {
+        method: "POST",
+        body: JSON.stringify({ model: "auto", messages: [] }),
+      })
+      assert.equal(res.status, 403)
+      assert.equal(await res.text(), payload)
+    },
+  )
+})
+
+test("429 / 404 / 5xx 原样回传状态码、正文与 Retry-After，不本地重试", async () => {
+  const plugin = await FloatboatPlugin({}, {})
+  const auth = { access: "tok-pass", uid: "u-pass", accountId: "tester-pass", metadata: { newapiKey: "sk-pass" } }
+  const loader = await plugin.auth.loader(async () => auth, {})
+  for (const [status, headers, message] of [
+    [429, { "retry-after": "17" }, "rate limited"],
+    [404, {}, "not found"],
+    [500, {}, "server error"],
+    [503, {}, "unavailable"],
+  ]) {
+    const payload = JSON.stringify({ error: { message } })
+    let hits = 0
+    await withStubFetch(
+      () => {
+        hits++
+        return new Response(payload, { status, headers })
+      },
+      async () => {
+        const res = await loader.fetch("https://newapi.aoe.chat/v1/chat/completions", {
+          method: "POST",
+          body: JSON.stringify({ model: "auto", messages: [] }),
+        })
+        assert.equal(res.status, status)
+        assert.equal(await res.text(), payload)
+        assert.equal(res.headers.get("retry-after"), headers["retry-after"] ?? null)
+        assert.equal(res.headers.get("x-magpie-sign-in"), null)
+        assert.equal(hits, 1)
+      },
+    )
+  }
+})
+
+test("重取 key 遇到 400/403 保持原状态与正文，不改写 401", async () => {
+  for (const status of [400, 403]) {
+    const plugin = await FloatboatPlugin({}, {})
+    const auth = { access: "tok-key", uid: `u-key-${status}`, accountId: "tester-key", metadata: { newapiKey: "sk-stale" } }
+    const loader = await plugin.auth.loader(async () => auth, {})
+    const payload = JSON.stringify({ error: { message: "key refresh rejected" } })
+    await withStubFetch(
+      (url) => {
+        if (url.includes("newapi.aoe.chat")) return json({ error: { message: "bad key" } }, 401)
+        if (url.includes("/api/desktop/newapi/key")) return new Response(payload, { status })
+        return json({})
+      },
+      async () => {
+        const res = await loader.fetch("https://newapi.aoe.chat/v1/chat/completions", {
+          method: "POST",
+          body: JSON.stringify({ model: "auto", messages: [] }),
+        })
+        assert.equal(res.status, status)
+        assert.equal(res.headers.get("x-magpie-sign-in"), null)
+        assert.equal(await res.text(), payload)
+      },
+    )
+  }
+})
+
+test("图片生成与语音转发到网关对应端点，未知模型也交上游", async () => {
+  const plugin = await FloatboatPlugin({}, {})
+  const auth = { access: "tok-media", uid: "u-media", accountId: "tester-media", metadata: { newapiKey: "sk-media" } }
+  const loader = await plugin.auth.loader(async () => auth, {})
+  await withStubFetch(
+    (url) => {
+      if (url.endsWith("/images/generations")) {
+        return json({ created: 1, data: [{ url: "https://example.invalid/a.png" }] })
+      }
+      if (url.endsWith("/audio/speech")) {
+        return new Response(new Uint8Array([1, 2, 3]), { status: 200, headers: { "content-type": "audio/mpeg" } })
+      }
+      return json({})
+    },
+    async (calls) => {
+      const image = await loader.fetch("https://newapi.aoe.chat/v1/images/generations", {
+        method: "POST",
+        body: JSON.stringify({ model: "gpt-image-2", prompt: "a cat" }),
+      })
+      assert.equal(image.status, 200)
+      assert.equal((await image.json()).data[0].url, "https://example.invalid/a.png")
+      const speech = await loader.fetch("https://newapi.aoe.chat/v1/audio/speech", {
+        method: "POST",
+        body: JSON.stringify({ model: "eleven_v4_turbo", input: "hi", voice: "alloy" }),
+      })
+      assert.equal(speech.status, 200)
+      assert.equal(speech.headers.get("content-type"), "audio/mpeg")
+      assert.deepEqual([...new Uint8Array(await speech.arrayBuffer())], [1, 2, 3])
+      const unknown = await loader.fetch("https://newapi.aoe.chat/v1/images/generations", {
+        method: "POST",
+        body: JSON.stringify({ model: "brand-new-image", prompt: "x" }),
+      })
+      assert.equal(unknown.status, 200)
+      assert.equal(calls[0].url, "https://newapi.aoe.chat/v1/images/generations")
+      assert.equal(calls[1].url, "https://newapi.aoe.chat/v1/audio/speech")
+      assert.equal(JSON.parse(calls[2].init.body).model, "brand-new-image")
+    },
+  )
+  const edits = await loader.fetch("https://newapi.aoe.chat/v1/images/edits", {
+    method: "POST",
+    body: JSON.stringify({ model: "gpt-image-2" }),
+  })
+  assert.equal(edits.status, 400)
+})
+
+test("图片与语音上游 5xx 原样回传状态码与正文", async () => {
+  const plugin = await FloatboatPlugin({}, {})
+  const auth = { access: "tok-media-err", uid: "u-media-err", metadata: { newapiKey: "sk-media-err" } }
+  const loader = await plugin.auth.loader(async () => auth, {})
+  for (const path of ["/v1/images/generations", "/v1/audio/speech"]) {
+    const payload = JSON.stringify({ error: { message: "upstream down" } })
+    let hits = 0
+    await withStubFetch(
+      () => {
+        hits++
+        return new Response(payload, { status: 502 })
+      },
+      async () => {
+        const res = await loader.fetch(`https://newapi.aoe.chat${path}`, {
+          method: "POST",
+          body: JSON.stringify({ model: path.includes("images") ? "gpt-image-2" : "chirp-3-hd" }),
+        })
+        assert.equal(res.status, 502)
+        assert.equal(await res.text(), payload)
+        assert.equal(hits, 1)
+      },
+    )
+  }
 })

@@ -96,7 +96,7 @@ check("config 写 website / npm / api / 模型表", () => {
   assert(written.website === provider.website, "config 没写 website")
   assert(written.api === provider.api, "config 没写 api")
   assert(written.npm === provider.sdk, "config 没写 npm")
-  assert(Object.keys(written.models).length === 21, "模型表条数不对")
+  assert(Object.keys(written.models).length === 34, "模型表条数不对")
   return `${Object.keys(written.models).length} models`
 })
 
@@ -116,7 +116,7 @@ check("源码没有硬编码本机用户路径", () => {
   for (const { file, text } of sources) {
     const hasWindowsHome = text.includes("C:\\Users\\")
     const hasPosixHome = /\/Users\/[A-Za-z0-9_-]+\//.test(text)
-    const hasUser = text.includes("baijiuya")
+    const hasUser = text.includes("Johorionya")
     assert(!hasWindowsHome && !hasPosixHome && !hasUser, `${file} 含本机路径`)
   }
 })
@@ -176,7 +176,7 @@ check("模型条数与上游总数对账", () => {
   assert(match, "逆向文档没写上游总数")
   const total = Number(match[1])
   const shipped = Number(doc.match(/内置目录条数[：:]\s*(\d+)/)?.[1] ?? 0)
-  assert(shipped === 21, "内置目录条数不是 21")
+  assert(shipped === 34, "内置目录条数不是 34")
   assert(total === shipped, `上游总数 ${total} 与内置 ${shipped} 不一致`)
   return `${total} = ${shipped}`
 })

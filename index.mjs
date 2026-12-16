@@ -11,13 +11,12 @@ import {
 } from "./src/manifest.mjs"
 import {
   cachedModelTable,
-  disabledModelIds,
   loadModelTable,
   resolveModelId,
   shippedModelTable,
 } from "./src/models.mjs"
 import { promptCacheKey } from "./src/cache-key.mjs"
-import { forwardChat, modelsResponse, ensureNewApiKey } from "./src/gateway.mjs"
+import { errorResponseFromError, forwardChat, modelsResponse, ensureNewApiKey } from "./src/gateway.mjs"
 import { fetchUser, fetchUserCached, refreshTokens } from "./src/desktop-api.mjs"
 import { buildUsage, usageError } from "./src/usage.mjs"
 import { claimSignupCredits } from "./src/signup-credits.mjs"
@@ -36,10 +35,8 @@ import {
 } from "./src/auth.mjs"
 import { chromiumDeepLinkLogin, findBrowser } from "./src/browser-login.mjs"
 import { emailOfAuth, fbk1Authorization } from "./src/fbk1.mjs"
-import { errorResponse, errorText, redact } from "./src/http.mjs"
+import { errorResponse, errorText, loginExpiredEvidence, redact } from "./src/http.mjs"
 import { exportAccountsAction, withExportAction } from "./src/export-accounts.mjs"
-
-const UNSUPPORTED_MODEL = disabledModelIds()
 
 async function authorizationForCatalog(auth) {
   const token = tokenOf(auth)
@@ -254,7 +251,9 @@ export const FloatboatPlugin = async (_ctx = {}, options = {}) => {
           ])
           const uid = user?.id || uidOf(auth)
 
-          void claimSignupCredits({ accessToken: tokens.accessToken, uid, log: (m) => console.log(m) })
+          if (user?.banned !== true) {
+            void claimSignupCredits({ accessToken: tokens.accessToken, uid, log: (m) => console.log(m) })
+          }
 
           return {
             access: tokens.accessToken,
@@ -295,15 +294,29 @@ export const FloatboatPlugin = async (_ctx = {}, options = {}) => {
               path = new URL(url).pathname
             } catch {}
             const tail = path.replace(/^.*?\/v1(?=\/)/, "")
+            const isModels = method === "GET" && /\/models\/?$/.test(tail)
+            const isChat = method === "POST" && /\/chat\/completions\/?$/.test(tail)
+            const isImages = method === "POST" && /\/images\/generations\/?$/.test(tail)
+            const isEdits = method === "POST" && /\/images\/edits\/?$/.test(tail)
+            const isSpeech = method === "POST" && /\/audio\/speech\/?$/.test(tail)
 
-            if (method === "GET" && /\/models\/?$/.test(tail)) {
+            if (isModels) {
               return modelsResponse(cachedModelTable())
             }
 
-            if (!(method === "POST" && /\/chat\/completions\/?$/.test(tail))) {
+            if (isEdits) {
+              return errorResponse(
+                400,
+                "该插件不支持 /images/edits；图片生成请使用 /v1/images/generations。",
+                "invalid_request_error",
+                "not_implemented",
+              )
+            }
+
+            if (!isChat && !isImages && !isSpeech) {
               return errorResponse(
                 501,
-                `该端点没有实现：${method} ${url}。本插件只提供 /chat/completions 与 /models。`,
+                `该端点没有实现：${method} ${url}。本插件提供 /chat/completions、/images/generations、/audio/speech 与 /models。`,
                 "invalid_request_error",
                 "not_implemented",
               )
@@ -326,20 +339,14 @@ export const FloatboatPlugin = async (_ctx = {}, options = {}) => {
 
             if (parsed) {
               let changed = false
-              const model = resolveModelId(parsed.model)
-              if (UNSUPPORTED_MODEL.has(model)) {
-                return errorResponse(
-                  403,
-                  `模型 ${model} 需要 Pro 订阅，当前账号不可用。换一个模型，或升级订阅后重试。`,
-                  "permission_error",
-                  "model_requires_subscription",
-                )
+              if (typeof parsed.model === "string") {
+                const model = resolveModelId(parsed.model)
+                if (parsed.model !== model) {
+                  parsed.model = model
+                  changed = true
+                }
               }
-              if (parsed.model !== model) {
-                parsed.model = model
-                changed = true
-              }
-              if (PROMPT_CACHE) {
+              if (isChat && PROMPT_CACHE) {
                 const key = promptCacheKey(parsed)
                 if (key) {
                   parsed.prompt_cache_key = key
@@ -365,36 +372,19 @@ export const FloatboatPlugin = async (_ctx = {}, options = {}) => {
 
             try {
               const response = await forwardChat({
-                path: PATHS.chat,
+                path: isImages ? PATHS.images : isSpeech ? PATHS.speech : PATHS.chat,
                 method: "POST",
                 body,
                 headers,
                 auth,
                 getAuth,
                 signal: init?.signal ?? req?.signal,
+                defaultAccept: isChat ? "text/event-stream" : "*/*",
               })
 
-              if (response.status === 402) {
-                const upstream = redact(await response.text().catch(() => "")).trim()
-                return errorResponse(
-                  402,
-                  "Floatboat 账号余额不足（402）。可以先 /compact 压缩会话、换一个余额更多的账号，" +
-                    "或等下次充值后再试。" +
-                    (upstream ? ` 上游原文：${upstream.slice(0, 200)}` : ""),
-                  "insufficient_quota_error",
-                  "insufficient_quota",
-                )
-              }
               return response
             } catch (e) {
-              const status = e?.status || 502
-              return errorResponse(
-                status,
-                errorText(e),
-                status === 401 ? "authentication_error" : "upstream_error",
-                e?.code || "upstream_error",
-                status === 401 ? { "x-magpie-sign-in": "expired" } : {},
-              )
+              return errorResponseFromError(e)
             }
           },
         }
@@ -415,8 +405,8 @@ export const FloatboatPlugin = async (_ctx = {}, options = {}) => {
           const user = await fetchUserCached(token, { signal: opts?.signal })
           return withExportAction(buildUsage(user, { accountId: auth?.accountId }))
         } catch (e) {
-          if (e?.status === 401) {
-            return withExportAction(usageError("Floatboat 登录已过期，请重新登录一次", { signIn: "expired" }))
+          if (e?.status === 401 && loginExpiredEvidence(e)) {
+            return withExportAction(usageError(errorText(e), { signIn: "expired" }))
           }
           return withExportAction(usageError(errorText(e)))
         }

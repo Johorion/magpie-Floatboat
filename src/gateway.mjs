@@ -4,7 +4,7 @@ import { GATEWAY_BASE, PROVIDER_ID, USER_AGENT } from "./manifest.mjs"
 import { fetchNewApiKey } from "./desktop-api.mjs"
 import { tokenOf } from "./auth.mjs"
 import { emailOfAuth, fbk1Authorization } from "./fbk1.mjs"
-import { errorResponse, errorText, jsonResponse, redact } from "./http.mjs"
+import { errorResponse, errorText, jsonResponse, loginExpiredEvidence } from "./http.mjs"
 
 const keyCache = new Map()
 const keyInflight = new Map()
@@ -42,6 +42,54 @@ async function discardResponse(res) {
 
 function cacheKeyOf(auth) {
   return String(auth?.uid || auth?.accountId || "default")
+}
+
+function withSignIn(res, value) {
+  if (res.headers.get("x-magpie-sign-in")) return res
+  const headers = new Headers(res.headers)
+  headers.set("x-magpie-sign-in", value)
+  return new Response(res.body, { status: res.status, statusText: res.statusText, headers })
+}
+
+function rawUpstreamResponse(error) {
+  if (!error || typeof error !== "object") return null
+  if (!error.status || typeof error.rawText !== "string") return null
+  const headers = new Headers(error.headers ?? {})
+  headers.delete("content-encoding")
+  headers.delete("content-length")
+  if (!headers.has("content-type")) headers.set("content-type", "application/json")
+  return new Response(error.rawText, { status: error.status, statusText: "", headers })
+}
+
+export function errorResponseFromError(error, fallbackStatus = 502) {
+  const raw = rawUpstreamResponse(error)
+  if (raw) {
+    if (error.status === 401 && loginExpiredEvidence(error)) return withSignIn(raw, "expired")
+    if (error.status === 402) return withSignIn(raw, "kept")
+    return raw
+  }
+  const status = Number(error?.status) || fallbackStatus
+  const type = status === 401 ? "authentication_error" : status === 400 ? "invalid_request_error" : "upstream_error"
+  const code = error?.code || (status === 401 ? "sign_in_required" : "upstream_error")
+  const headers = {}
+  if (status === 401 && loginExpiredEvidence(error)) headers["x-magpie-sign-in"] = "expired"
+  if (status === 402) headers["x-magpie-sign-in"] = "kept"
+  return errorResponse(status, errorText(error), type, code, headers)
+}
+
+async function responseHasLoginExpiredEvidence(res) {
+  if (res.status !== 401) return false
+  try {
+    const text = await res.clone().text()
+    if (!text) return false
+    let body = text
+    try {
+      body = JSON.parse(text)
+    } catch {}
+    return loginExpiredEvidence({ body, message: text, rawText: text })
+  } catch {
+    return false
+  }
 }
 
 export function keyFromAuth(auth) {
@@ -104,12 +152,12 @@ export async function ensureNewApiKey(auth, { force = false, signal } = {}) {
   }
 }
 
-export async function forwardChat({ path, method, body, headers, auth, getAuth, signal }) {
+export async function forwardChat({ path, method, body, headers, auth, getAuth, signal, defaultAccept = "text/event-stream" }) {
   const target = `${GATEWAY_BASE}${path}`
   const combined = signal
 
   let currentAuth = auth
-  const isAuthFailure = (r) => r.status === 401 || r.status === 403
+  const isAuthFailure = (r) => r.status === 401
 
   const send = async (key, { forceFbk1 = false, useFbk1 = true } = {}) => {
     const h = new Headers()
@@ -117,7 +165,7 @@ export async function forwardChat({ path, method, body, headers, auth, getAuth, 
       const v = headers?.get?.(name)
       if (v) h.set(name, v)
     }
-    h.set("accept", h.get("accept") || "text/event-stream")
+    h.set("accept", h.get("accept") || defaultAccept)
     h.set("content-type", "application/json")
     h.set("user-agent", USER_AGENT)
 
@@ -137,7 +185,12 @@ export async function forwardChat({ path, method, body, headers, auth, getAuth, 
     return { res, authz }
   }
 
-  let key = await ensureNewApiKey(auth, { signal: combined })
+  let key
+  try {
+    key = await ensureNewApiKey(auth, { signal: combined })
+  } catch (e) {
+    return errorResponseFromError(e)
+  }
   let { res, authz } = await send(key)
 
   const retryWithBareBearer = async () => {
@@ -168,30 +221,14 @@ export async function forwardChat({ path, method, body, headers, auth, getAuth, 
         { force: true, signal: combined },
       )
     } catch (e) {
-      const expired = e?.status === 400 || e?.status === 401 || e?.status === 403
-      const status = expired ? 401 : e?.status || 502
-      return errorResponse(
-        status,
-        `模型网关鉴权失败，且无法重取 key：${redact(errorText(e))}`,
-        expired ? "authentication_error" : "upstream_error",
-        expired ? "sign_in_required" : e?.code || "key_refresh_failed",
-        expired ? { "x-magpie-sign-in": "expired" } : {},
-      )
+      return errorResponseFromError(e)
     }
     ;({ res, authz } = await send(key))
     await retryWithBareBearer()
   }
 
-  if (res.status === 401) {
-    const text = await res.text().catch(() => "")
-    return errorResponse(
-      401,
-      `模型网关拒绝了这个 key：${redact(text.slice(0, 200))}`,
-      "authentication_error",
-      "sign_in_required",
-      { "x-magpie-sign-in": "expired" },
-    )
-  }
+  if (await responseHasLoginExpiredEvidence(res)) return withSignIn(res, "expired")
+  if (res.status === 402) return withSignIn(res, "kept")
 
   return res
 }

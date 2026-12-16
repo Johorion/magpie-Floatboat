@@ -84,6 +84,8 @@ export async function fetchUser(accessToken, { signal } = {}) {
     hasActiveSubscription: billing?.hasActiveSubscription === true,
     membershipLevel: typeof billing?.membershipLevel === "string" ? billing.membershipLevel : null,
     expiresAt: typeof billing?.expiresAt === "string" ? billing.expiresAt : null,
+    banned: user?.newapiBanned === true || body?.newapiBanned === true,
+    accountState: typeof body?.accountState === "string" ? body.accountState : null,
   }
 }
 

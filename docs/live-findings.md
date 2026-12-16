@@ -129,3 +129,25 @@ Chromium Local State.os_crypt.encrypted_key
 - `/v1/models` 仍是 404 `feature_not_supported`；`/api/models` 需要 New API 会话 access token，`sk-` key 报「access token 无效」；`/api/pricing` 被 nginx 挡成 404；`/api/config/get-configs` 没有模型目录。
 - 因此目录以桌面端常量表为准：21 条（20 个上游 id + `auto`），见 `docs/reverse/floatboat/capabilities.md`。旧表 13 条里有 3 个错 id。
 - 账号库两个 floatboat 账号都被网关标记 `newapiBanned: true`，`/v1/chat/completions` 一律 403 `access_denied`，本轮无法实测模型能力与输出上限。
+
+## 十、2026-12-13 复测（桌面端 0.8.0）
+
+- 最新桌面端 **0.8.0**：`latest.yml` `version: 0.8.0`，`releaseDate 2026-12-11T17:01:44Z`；安装包 `Floatboat-Setup-0.8.0-x64.exe`，390,521,920 字节，SHA256 `2dd7cde649ce3b0dbb961db7a58e2187c493b916a38262267681cd24c04bc912`，SHA512 与清单一致。只下载解包，未安装。
+- 解包：NSIS → `$PLUGINSDIR/app-64.7z` → `resources/app.asar` → `.vite/build/mainRuntime-Dr2FJZSO.js`；`resources/evidence/build-identity.json` 是 `appVersion 0.8.0`、`electronVersion 39.4.0`。
+- **协议未变**：FBK1 的 HMAC 密钥、`/api/desktop/key-encryption/public-key`、token 结构、60 秒有效期都与 0.7.2 相同；网关 base、`/api/desktop/auth/exchange`、`/api/desktop/auth/refresh`、`/api/desktop/newapi/key` 都在；chat 目录 20 id + `auto` 与倍率逐项相同。
+- **新增**：`/api/v1/users/me`（无 `newapiBanned`/`billing`）、`/api/v1/auth/refresh`、设备配对与账号移交、`x-floatboat-caller` / `x-floatboat-llm-request` / `X-Floatboat-Request-Purpose` / `traceparent` 头、图片/语音/决策媒体模型。插件只接入与模型调用直接相关且已验证的部分。
+- **失效根因**：两个账号 `newapiBanned=true`（`GET /api/desktop/user/me` 原文）。网关 `/v1/chat/completions`、`/v1/messages`、`/v1/embeddings`、`/v1/images/generations` 全部 403 `access_denied`；用无效 key 得到 401 `auth_failed`，证明 403 是账号级封禁，不是 key 或签名问题。插件不能绕过。
+- **修复**：`forwardChat` 只对 401 重取 key（旧实现把 403 也当鉴权失败，会重取 key 并多打两三次上游）；403 `access_denied` 返回 `account_banned` 与上游原文；`usage` 对封禁账号给 `error`。
+- 实测（经插件链路，工作树 0.1.17）：`/v1/models` 本地目录 200（21 个）；聊天非流式 403、流式 403，都是 `account_banned`；`usage` 返回封禁说明 + `积分 448` / `积分 500`；`provider.models` 上游 404 后抛错回退内置 21 条。
+- 未实测：0.8.0 媒体模型、新增请求头的具体值、从本机导入（本机未安装桌面端）。
+
+## 十一、2026-12-14 纠偏（0.1.18）
+
+- 0.1.17 把 403 `access_denied` 改写成 `account_banned`，并在额度卡写 `newapiBanned` 说明；这是插件自造文案，违反上游原样回传。
+- 0.1.18 删除这段改写的 402/403 文案与 `BANNED_MESSAGE`。聊天响应保留上游状态码与正文；401 只补 `x-magpie-sign-in: expired`，402 只补 `kept`。
+- 复测：两个账号补 `x-floatboat-llm-request`、`traceparent`、`X-Floatboat-Request-Purpose`、`x-floatboat-app-version`、`x-floatboat-caller` 后仍 403；重新调用 `/api/desktop/newapi/key` 返回同一个 key，仍 403；无效 key 仍 401。封禁在服务端账号级，插件不改写也不绕过。
+
+## 十二、2026-12-14 额度卡纠偏（0.1.19）
+
+- 0.1.18 删掉封禁文案后，`buildUsage` 仍照常输出 `credits.remainingCredits`，账号卡片继续显示积分 448 / 500，和“账号已不可用”矛盾。
+- 0.1.19：`newapiBanned=true` 时 `windows` 为空，不显示积分；套餐与账号名保留。不写本地说明。

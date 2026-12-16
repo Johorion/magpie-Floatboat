@@ -18,11 +18,15 @@
 | `POST /api/desktop/newapi/key` | 实测 | **必须 POST**，GET 会 405 |
 | 网关 `newapi.aoe.chat` 吃 OpenAI 协议 | 实测 | `/v1/chat/completions` |
 | 网关鉴权是 FBK1 加密 token | 实测 | 裸 `Bearer sk-` 会被注入维护提示，`Bearer fbk1...` 不会 |
-| `POST /api/desktop/key-encryption/public-key` | 实测 | bundle + 实打；HMAC-SHA256 签名，响应是 AES-256-GCM 信封 |
+| `POST /api/desktop/key-encryption/public-key` | 实测 | bundle + 实打；HMAC-SHA256 签名，响应是 AES-256-GCM 信封（0.8.0 密钥与路径未变，`kid=fbk1-prod-20260701`） |
 | `/v1/models` 被上游关掉 | 实测 | 404 `feature_not_supported` |
-| 模型目录 | 反编译实证 | 桌面端 0.7.2 常量表，21 条；见 `docs/reverse/floatboat/capabilities.md` |
+| 模型目录 | 反编译实证 | 桌面端 0.8.0 常量表，21 文本 + 4 图片 + 9 语音 = 34 条；见 `docs/reverse/floatboat/capabilities.md` |
 | 积分只有余额 | 实测 | `credits.remainingCredits`，没有总量 |
-| 两个账号被网关封禁 | 实测 | `newapiBanned=true`，聊天 403 `access_denied` |
+| 两个账号被网关封禁 | 实测（2026-12-13 复测） | `newapiBanned=true`；所有 `/v1/*` 403 `access_denied`；无效 key 才是 401 `auth_failed` |
+| 被封账号的额度卡 | 实测 | `newapiBanned=true` 时 `windows` 为空，不显示积分；不写本地说明 |
+| 403 不是鉴权失败 | 实测 | `forwardChat` 只对 401 重取 key；403 原样回传，不改写 |
+| 0.8.0 新增网关头 | 反编译实证 + 实测 | `x-floatboat-caller`、`x-floatboat-llm-request`、`X-Floatboat-Request-Purpose`、`traceparent`、`x-floatboat-app-version`；补上后仍 403，未接入 |
+| 0.8.0 媒体模型 | 反编译实证 | 图片 `gpt-image-2*` 4 条与语音 `eleven_*`/`chirp-3-hd` 9 条列入目录，转发 `/v1/images/generations` 与 `/v1/audio/speech`；成功路径未实测；决策 `jev-*` 不列 |
 | 本机导入 | 实测（仅 Windows） | `%APPDATA%\floatboat\.floatboat\app.db` 是 SQLCipher；DPAPI → 主密钥 → DB key → v2 token |
 
 改数据前先确认自己在改哪一栏 —— **别把插件常量写成厂商限制**。
@@ -34,6 +38,10 @@
 - **FBK1 失败不阻断聊天**：公钥接口失败或账号没有邮箱时回退裸 `Bearer sk-`。
 - **不暴露签到入口**：新手积分是注册后的两笔一次性奖励，不是每日签到；不实现 `auth.checkin`。
 - **续期失败要分类**：400/401/403 抛 `signIn="expired"`；网络/5xx 返回 `undefined`。
+- **403 不当鉴权失败**：网关无效 key 返回 401；`403 access_denied` 是上游拒绝，原样回传状态码与正文，不写本地封禁文案，不重取 key、不重试。
+- **非 2xx 原样透传**：5xx 不重试；400/403 不改写 401；裸 401 不写 `X-Magpie-Sign-In`，仅在正文有登录失效证据时写 `expired`；402 写 `kept`；429 保留 `Retry-After`。
+- **未知 / disabled 模型交上游**：不在本地拦截；审批外的模型名原样出网。
+- **套餐名只来自 `membershipLevel`**：缺失或未知等级不写固定 `plan`。
 - **本机导入只读**：只读客户端的 `Local State` / `db-encryption-key.enc` / `app.db`。
 - **请求不等本地超时**：聊天链路只跟随宿主 signal，不设自己的超时。
 - **渠道元数据只在清单**：名称、官网、api、图标、UA、套餐都从 `package.json` 读，经 `src/manifest.mjs`。
@@ -62,7 +70,7 @@ src/bulk-import.mjs     批量账号文件解析
 src/batch-login.mjs     批量浏览器登录编排
 src/export-accounts.mjs 导出账号卡片动作
 src/cache-key.mjs       稳定的 prompt_cache_key
-scripts/check.mjs       20 项自检
+scripts/check.mjs       22 项自检
 ```
 
 ## 文档

@@ -13,37 +13,74 @@ import { json, withStubFetch } from "./helpers.mjs"
 
 const MODALITIES = ["text", "image", "audio", "video", "pdf"]
 
-test("内置目录是桌面端 0.7.2 的 21 个模型，id 唯一", () => {
+test("内置目录是桌面端 0.8.0 的 21 个文本 + 4 个图片 + 9 个语音模型，id 唯一", () => {
   const ids = SHIPPED_MODELS.map((model) => model.id)
-  assert.equal(ids.length, 21)
-  assert.equal(new Set(ids).size, 21)
+  assert.equal(ids.length, 34)
+  assert.equal(new Set(ids).size, 34)
   assert.ok(ids.includes("deepseek-flash"))
   assert.ok(ids.includes("claude-sonnet-5-5"))
   assert.ok(ids.includes("gemini-3.1-pro-preview"))
+  assert.ok(ids.includes("gpt-image-2"))
+  assert.ok(ids.includes("eleven_v4_turbo"))
+  assert.ok(ids.includes("chirp-3-hd"))
   assert.ok(!ids.includes("lite"), "lite 不是上游模型 id，只是别名")
 })
 
-test("每个条目都有完整 Model 形状，上下文与输出都大于 0", () => {
+test("每个条目都有完整 Model 形状，文本模型限额大于 0", () => {
   const table = shippedModelTable()
   assert.equal(Object.keys(table).length, SHIPPED_MODELS.length)
   for (const [id, model] of Object.entries(table)) {
     assert.equal(model.id, id)
-    assert.equal(model.status, "active")
-    assert.ok(model.limit.context > 0, `${id}.limit.context`)
-    assert.ok(model.limit.output > 0, `${id}.limit.output`)
     assert.equal(model.api?.id, id)
     assert.match(String(model.api?.npm), /^@ai-sdk\//)
-    assert.equal(typeof model.rate, "number", `${id}.rate 来自桌面端倍率表`)
     assert.equal(typeof model.capabilities.toolcall, "boolean")
     assert.equal(typeof model.capabilities.temperature, "boolean")
     assert.equal(typeof model.capabilities.interleaved, "boolean")
     assert.equal(model.attachment, model.capabilities.attachment)
     assert.equal(model.reasoning, model.capabilities.reasoning)
+    assert.equal(model.tool_call, model.capabilities.toolcall)
+    const text = model.capabilities.output.text
+    if (text) {
+      assert.ok(model.limit.context > 0, `${id}.limit.context`)
+      assert.ok(model.limit.output > 0, `${id}.limit.output`)
+      assert.equal(typeof model.rate, "number", `${id}.rate 来自桌面端倍率表`)
+    } else {
+      assert.equal(model.limit, undefined, `${id} 不输出文本，limit 省略`)
+    }
     for (const modality of MODALITIES) {
       assert.equal(typeof model.capabilities.input[modality], "boolean", `${id}.capabilities.input.${modality}`)
       assert.equal(typeof model.capabilities.output[modality], "boolean", `${id}.capabilities.output.${modality}`)
     }
   }
+})
+
+test("图片与语音模型来自桌面端 0.8.0 媒体常量表，输出类型与宿主路由一致", () => {
+  const table = shippedModelTable()
+  for (const id of ["gpt-image-2-plus", "gpt-image-2.5-sunburst", "gpt-image-2", "gpt-image-2.5-flare"]) {
+    const model = table[id]
+    assert.equal(model.capabilities.output.image, true, id)
+    assert.equal(model.capabilities.output.text, false, id)
+    assert.deepEqual(model.modalities.output, ["image"], id)
+    assert.equal(model.capabilities.toolcall, false, id)
+  }
+  for (const id of [
+    "eleven_v4_turbo",
+    "eleven_flash_v2_5",
+    "chirp-3-hd",
+    "eleven_v4",
+    "eleven_turbo_v2_5",
+    "eleven_turbo_v2",
+    "eleven_flash_v2",
+    "eleven_multilingual_v2",
+    "eleven_v3",
+  ]) {
+    const model = table[id]
+    assert.equal(model.capabilities.output.audio, true, id)
+    assert.equal(model.capabilities.output.text, false, id)
+    assert.deepEqual(model.modalities.output, ["audio"], id)
+    assert.equal(model.capabilities.toolcall, false, id)
+  }
+  assert.equal(table["jev-latest"], undefined, "决策模型未接入，不列入目录")
 })
 
 test("名称取桌面端官方显示名，倍率取桌面端倍率表", () => {

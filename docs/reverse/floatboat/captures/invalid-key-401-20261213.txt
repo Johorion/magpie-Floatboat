@@ -1,0 +1,10 @@
+2026-12-13 直连网关，验证 403 不是鉴权失败
+请求：POST https://newapi.aoe.chat/v1/chat/completions
+Authorization: Bearer sk-invalid-key-000000
+body: {"model":"auto","stream":false,"max_tokens":8,"messages":[{"role":"user","content":"hi"}]}
+
+HTTP 401
+{"error":{"message":"Authentication failed.","type":"authentication_error","param":"","code":"auth_failed"}}
+
+结论：无效 key 是 401 auth_failed；newapiBanned 账号的有效 key 是 403 access_denied。
+所以插件只应把 401 当鉴权失败并重取 key。

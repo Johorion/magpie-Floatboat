@@ -8,6 +8,9 @@ export const PATHS = Object.freeze({
   signupClaim: "/api/v1/users/me/newapi/signup-credits/claim",
   models: "/models",
   chat: "/chat/completions",
+  images: "/images/generations",
+  edits: "/images/edits",
+  speech: "/audio/speech",
 })
 
 export const CONTROL_TIMEOUT_MS = 20_000

@@ -65,3 +65,11 @@
 ```js
 { name: "积分", amount: total - remaining, limit: total, used: Math.round(((total - remaining) / total) * 10000) / 100, unit: "积分" }
 ```
+
+## 0.8.0 复核（2026-12-13）
+
+- `GET /api/desktop/user/me` 原文不变：`credits.remainingCredits` 448 / 500，`credits.source="newapi"`，仍无总量与已用。
+- 新增的 `GET /api/v1/users/me` 只回 `id/name/email/image/isAdmin/credits`，没有 `newapiBanned` 与 `billing`；桌面端 0.8.0 的 `fetchUserInfo` 用它，插件继续用 `/api/desktop/user/me`。
+- 两个账号都带 `newapiBanned: true`；`windows` 为空，不显示积分。
+- 套餐名只来自 `billing.membershipLevel`（`free` → `Free`）：字段缺失或未知等级时不写 `plan`，不用 `hasActiveSubscription` 猜套餐。
+- 额度判定不变：余额窗口 `{ name:"积分", balance, unit:"积分", balanceText }`；无总量不画进度条。

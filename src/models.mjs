@@ -27,6 +27,19 @@ export const SHIPPED_MODELS = Object.freeze([
   { id: "doubao-seed-evolving", name: "Doubao-Seed-Evolving", rate: 1, vision: true },
   { id: "grok-4.6", name: "Grok-4.6", rate: 0.7, vision: true },
   { id: "grok-4.7", name: "Grok-4.7", rate: 0.7, vision: true },
+  { id: "gpt-image-2-plus", name: "gpt-image-2-plus", kind: "image" },
+  { id: "gpt-image-2.5-sunburst", name: "gpt-image-2.5-sunburst", kind: "image" },
+  { id: "gpt-image-2", name: "gpt-image-2", kind: "image" },
+  { id: "gpt-image-2.5-flare", name: "gpt-image-2.5-flare", kind: "image" },
+  { id: "eleven_v4_turbo", name: "eleven_v4_turbo", kind: "speech" },
+  { id: "eleven_flash_v2_5", name: "eleven_flash_v2_5", kind: "speech" },
+  { id: "chirp-3-hd", name: "chirp-3-hd", kind: "speech" },
+  { id: "eleven_v4", name: "eleven_v4", kind: "speech" },
+  { id: "eleven_turbo_v2_5", name: "eleven_turbo_v2_5", kind: "speech" },
+  { id: "eleven_turbo_v2", name: "eleven_turbo_v2", kind: "speech" },
+  { id: "eleven_flash_v2", name: "eleven_flash_v2", kind: "speech" },
+  { id: "eleven_multilingual_v2", name: "eleven_multilingual_v2", kind: "speech" },
+  { id: "eleven_v3", name: "eleven_v3", kind: "speech" },
 ])
 
 const MODEL_ALIASES = new Map([
@@ -51,36 +64,43 @@ export function resolveModelId(raw) {
 }
 
 function modelEntryOf(spec) {
+  const kind = spec.kind === "image" || spec.kind === "speech" ? spec.kind : "chat"
   const vision = spec.vision === true
   const reasoning = spec.reasoning === true
   const rate = Number(spec.rate)
+  const text = kind === "chat"
+  const audio = kind === "speech"
+  const image = kind === "image"
+  const modalities = {
+    input: text && vision ? ["text", "image"] : ["text"],
+    output: image ? ["image"] : audio ? ["audio"] : ["text"],
+  }
   return {
     id: spec.id,
     name: spec.name || spec.id,
     ...(Number.isFinite(rate) && rate > 0 ? { rate } : {}),
-    reasoning,
-    status: "active",
     ...(spec.disabled === true ? { disabled: true } : {}),
-    attachment: vision,
-    tool_call: true,
-    limit: {
-      context: Number(spec.context) > 0 ? Math.trunc(spec.context) : CONTEXT_WINDOW,
-      output: Number(spec.output) > 0 ? Math.trunc(spec.output) : OUTPUT_LIMIT,
-    },
-    cost: { input: 0, output: 0, cache: { read: 0, write: 0 } },
-    modalities: {
-      input: vision ? ["text", "image"] : ["text"],
-      output: ["text"],
-    },
+    reasoning: text && reasoning,
+    attachment: text && vision,
+    tool_call: text,
+    ...(text
+      ? {
+          limit: {
+            context: Number(spec.context) > 0 ? Math.trunc(spec.context) : CONTEXT_WINDOW,
+            output: Number(spec.output) > 0 ? Math.trunc(spec.output) : OUTPUT_LIMIT,
+          },
+        }
+      : {}),
+    modalities,
     api: { id: spec.id, url: GATEWAY_BASE, npm: SDK },
     capabilities: {
-      temperature: true,
-      reasoning,
-      attachment: vision,
-      toolcall: true,
+      temperature: text,
+      reasoning: text && reasoning,
+      attachment: text && vision,
+      toolcall: text,
       interleaved: false,
-      input: { text: true, image: vision, audio: false, video: false, pdf: false },
-      output: { text: true, image: false, audio: false, video: false, pdf: false },
+      input: { text: true, image: text && vision, audio: false, video: false, pdf: false },
+      output: { text, image, audio, video: false, pdf: false },
     },
   }
 }

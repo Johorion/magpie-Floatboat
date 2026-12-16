@@ -94,7 +94,9 @@ export async function completeLogin(tokens, { signal } = {}) {
   const uid = String(user?.id || user?.email || "").trim() || (tail ? `tok_${tail}` : randomUUID())
   const accountId = user ? accountLabelOf(user) : tail ? `Floatboat ${tail}` : "Floatboat 账号"
 
-  void claimSignupCredits({ accessToken: session.accessToken, uid, log: (m) => console.log(m), signal })
+  if (user?.banned !== true) {
+    void claimSignupCredits({ accessToken: session.accessToken, uid, log: (m) => console.log(m), signal })
+  }
 
   return {
     type: "success",
